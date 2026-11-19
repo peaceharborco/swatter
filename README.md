@@ -208,7 +208,7 @@ repo.
 
 | Channel | What to set | Where to sign up |
 |---|---|---|
-| Email (SendGrid / Brevo) | `ALERT_EMAIL` (recipient) — sent via the nightly report mailer, so it follows `REPORT_METHOD` + that method's key file | sendgrid.com (free 100/day) or brevo.com (free 300/day). Create an API key with **Mail Send** permission only. |
+| Email (SendGrid / Brevo / Cloudflare) | `ALERT_EMAIL` (recipient) — sent via the nightly report mailer, so it follows `REPORT_METHOD` + that method's key file | sendgrid.com (free 100/day) or brevo.com (free 300/day): create an API key with **Mail Send** permission only. Cloudflare Email Sending: a token with **Email Sending: Edit** only. |
 | Twilio SMS | `ALERT_SMS_TO`, `TWILIO_SID`, `TWILIO_FROM`, `TWILIO_TOKEN_FILE` | console.twilio.com — free trial credits. Copy Account SID and Auth Token from the dashboard; write the Auth Token to a `0600` file and set `TWILIO_TOKEN_FILE`. |
 | Webhook (Slack, Discord, PagerDuty, …) | `ALERT_WEBHOOK_URL`, `ALERT_WEBHOOK_FORMAT` | Slack: **App directory → Incoming Webhooks**. Discord: channel **Settings → Integrations → Webhooks**. Set `ALERT_WEBHOOK_FORMAT` to `slack`, `discord`, or `raw-json`; `auto` sniffs the URL. |
 
@@ -765,12 +765,12 @@ All the knobs live in `/etc/swatter/swatter.conf`:
    (sender address). These two are all you normally set — `REPORT_FROM_NAME`
    defaults to `Swatter (<this host's FQDN>)` and the subject is generated per
    report, so you rarely touch either.
-2. Pick `REPORT_METHOD`. `sendmail` needs nothing else. `sendgrid` and `brevo`
-   need `curl` + `jq` plus an API key — keep it in a root-only file and point
+2. Pick `REPORT_METHOD`. `sendmail` needs nothing else. `sendgrid`, `brevo` and
+   `cloudflare` need `curl` + `jq` plus an API key — keep it in a root-only file and point
    the config at it:
 
    ```bash
-   install -m 600 /dev/null /etc/swatter/sendgrid.key   # or .../brevo.key
+   install -m 600 /dev/null /etc/swatter/sendgrid.key   # or .../brevo.key, .../cf-mail.token
    vi /etc/swatter/sendgrid.key        # paste the API key, nothing else
    ```
 
@@ -778,7 +778,12 @@ All the knobs live in `/etc/swatter/swatter.conf`:
    - **SendGrid** (free 100/day): `REPORT_METHOD="sendgrid"` +
      `SENDGRID_KEY_FILE="/etc/swatter/sendgrid.key"`, or
    - **Brevo** (free 300/day): `REPORT_METHOD="brevo"` +
-     `BREVO_KEY_FILE="/etc/swatter/brevo.key"`.
+     `BREVO_KEY_FILE="/etc/swatter/brevo.key"`, or
+   - **Cloudflare Email Sending**: `REPORT_METHOD="cloudflare"` +
+     `CF_MAIL_ACCOUNT_ID="<32-character account ID>"` +
+     `CF_MAIL_TOKEN_FILE="/etc/swatter/cf-mail.token"` (a token with
+     **Email Sending: Edit** only). `REPORT_FROM` must be on a domain
+     onboarded to Email Sending.
 3. Verify delivery with `swatter report --test`.
 4. Optional white-label: the HTML report's header shows the Peace Harbor
    Studios lockup by default. Put your own company logo there with
