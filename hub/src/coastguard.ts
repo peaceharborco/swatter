@@ -1,4 +1,4 @@
-// Vendored from peaceharbor/toolbox/coastguard (canonical). Do not edit in a
+// Vendored from toolbox/coastguard (canonical). Do not edit in a
 // Worker repo: change the toolbox, then re-vendor. tests/coastguard/check.sh
 // fails a copy that differs.
 //

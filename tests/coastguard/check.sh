@@ -35,8 +35,8 @@ MAX_CPU=5000
 MAX_SUB=1000
 # sha256 of the canonical guard files. The toolbox self-test fails when these
 # fall behind the files; a vendored copy that differs fails its repo's CI.
-GUARD_RS_SHA=84ed7cb069cc604a4b221f7adf62b94426a69c82503edbe1d135c1f9d9762237
-GUARD_TS_SHA=ea351f3bf05671f856a17df302399868399a6baad07b1bb5b2c5578643236ae2
+GUARD_RS_SHA=71327b712aa18d3ad139eeb6bc0ebe4ef6fb8b5a51e63c28b5d59bae818f7a49
+GUARD_TS_SHA=2e56ab9600d113dfeccf271b9c0c08fc854dafb32d04a339b553ae5320a7f699
 here="$(cd "$(dirname "$0")" && pwd)"
 
 check_one() {
