@@ -1,0 +1,101 @@
+name: claudebot-automerge
+
+# Merges a pull request without Josh when it only carries relay notes
+# (the exact rule is at the top of .github/scripts/claudebot-paths.sh) and
+# gitleaks finds nothing in its commits. Anything else is left for Josh,
+# untouched — and this check still shows green, so green here does NOT mean
+# "safe to merge". Rules: claudebot/PROTOCOL.md.
+#
+# pull_request_target, not pull_request, on purpose: it runs THIS file and
+# .github/scripts/claudebot-paths.sh from the base branch, so a pull request
+# cannot rewrite the gate that judges it. The usual danger of
+# pull_request_target is running the PR's code with a write token. Nothing
+# here does: the PR's commits are fetched as git objects and read by git and
+# a pinned gitleaks binary, never checked out or run. The write token lives
+# only in the merge job, which has no checkout at all.
+
+on:
+  pull_request_target:
+    # converted_to_draft is here so a run for it cancels any merge still in
+    # flight; the check job then skips because the PR is a draft. edited does
+    # the same when the base is changed: every PR is in the concurrency group
+    # (no branches filter), and the check job itself refuses a base that is
+    # not main, because it reads the gate from the base branch.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+
+permissions: {}
+
+concurrency:
+  group: claudebot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      relay: ${{ steps.paths.outputs.relay }}
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # Credentials stay persisted (unlike gitleaks.yml) because the next step
+      # fetches from this private repo. The token here is contents: read.
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11   # v4.1.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          fetch-depth: 0
+      - name: Fetch the PR's commits (objects only, no checkout)
+        run: git fetch --no-tags origin "$HEAD_SHA"
+      - name: Self-test the path gate
+        run: bash tests/claudebot/claudebot-paths-test.sh
+      - name: Path check
+        id: paths
+        run: |
+          if bash .github/scripts/claudebot-paths.sh "$BASE_SHA" "$HEAD_SHA"; then
+            echo "relay=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not relay-only. NOT merged; this pull request waits for Josh."
+            echo "relay=false" >>"$GITHUB_OUTPUT"
+          fi
+      - name: gitleaks over the PR's commits
+        if: steps.paths.outputs.relay == 'true'
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --log-opts="$BASE_SHA..$HEAD_SHA" \
+            --no-banner --redact --verbose
+
+  merge:
+    needs: check
+    if: needs.check.outputs.relay == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Squash-merge the exact commit that was checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The base can be changed after the check ran; gh pr merge goes to
+          # whatever the base is now. Merge only if it is still main.
+          base=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json baseRefName -q .baseRefName)
+          if [ "$base" != main ]; then
+            echo "::error::Base is now '$base', not main. NOT merged."
+            exit 1
+          fi
+          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash \
+            --match-head-commit "$HEAD_SHA" --delete-branch
