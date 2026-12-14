@@ -13,14 +13,19 @@ name: claudebot-automerge
 # here does: the PR's commits are fetched as git objects and read by git and
 # a pinned gitleaks binary, never checked out or run. The write token lives
 # only in the merge job, which has no checkout at all.
+#
+# The merge commit's subject and body are fixed below, never taken from the
+# PR, so a Bot's commit message cannot reach any tooling that reads commit
+# bodies (release notes, issue-closing keywords, changelogs).
 
 on:
   pull_request_target:
     # converted_to_draft is here so a run for it cancels any merge still in
-    # flight; the check job then skips because the PR is a draft. edited does
-    # the same when the base is changed: every PR is in the concurrency group
-    # (no branches filter), and the check job itself refuses a base that is
-    # not main, because it reads the gate from the base branch.
+    # flight; the check job then skips because the PR is a draft. edited is
+    # here for the same reason: a description or base changed mid-run is
+    # re-checked. Only PRs into main merge, but that is checked in the job, not
+    # with a branches: filter, so moving a PR off main still starts a run that
+    # cancels a merge in flight.
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
 
 permissions: {}
@@ -46,7 +51,7 @@ jobs:
     steps:
       # Credentials stay persisted (unlike gitleaks.yml) because the next step
       # fetches from this private repo. The token here is contents: read.
-      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11   # v4.1.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
@@ -56,13 +61,21 @@ jobs:
         run: bash tests/claudebot/claudebot-paths-test.sh
       - name: Path check
         id: paths
+        env:
+          # Passed through env, never ${{ }} inside the script: the
+          # description is PR-controlled text.
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          if bash .github/scripts/claudebot-paths.sh "$BASE_SHA" "$HEAD_SHA"; then
-            echo "relay=true" >>"$GITHUB_OUTPUT"
-          else
+          relay=true
+          if ! bash .github/scripts/claudebot-paths.sh "$BASE_SHA" "$HEAD_SHA"; then
             echo "::notice::Not relay-only. NOT merged; this pull request waits for Josh."
-            echo "relay=false" >>"$GITHUB_OUTPUT"
+            relay=false
           fi
+          if ! printf '%s' "$PR_BODY" | bash .github/scripts/claudebot-pr-body.sh; then
+            echo "::notice::The description would close an issue. NOT merged; this pull request waits for Josh."
+            relay=false
+          fi
+          echo "relay=$relay" >>"$GITHUB_OUTPUT"
       - name: gitleaks over the PR's commits
         if: steps.paths.outputs.relay == 'true'
         env:
@@ -90,12 +103,16 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # The base can be changed after the check ran; gh pr merge goes to
-          # whatever the base is now. Merge only if it is still main.
-          base=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json baseRefName -q .baseRefName)
-          if [ "$base" != main ]; then
-            echo "::error::Base is now '$base', not main. NOT merged."
+          # Re-read the PR: refuse if it moved off main or its head changed
+          # since the check. --match-head-commit below guards the head too.
+          now=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json baseRefName,headRefOid,isDraft \
+            --jq '"\(.baseRefName) \(.headRefOid) \(.isDraft)"')
+          if [[ $now != "main $HEAD_SHA false" ]]; then
+            echo "::notice::PR changed since the check ($now). NOT merged."
             exit 1
           fi
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash \
-            --match-head-commit "$HEAD_SHA" --delete-branch
+            --match-head-commit "$HEAD_SHA" --delete-branch \
+            --subject "claudebot: relay notes (#$PR)" \
+            --body "Relay notes only, merged by claudebot-automerge."

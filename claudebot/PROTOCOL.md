@@ -24,7 +24,10 @@ symlink, a draft.
 |---|---|
 | Relay-only PRs merge, others wait | `.github/scripts/claudebot-paths.sh`, tested by `tests/claudebot/claudebot-paths-test.sh` (the workflow runs the test first) |
 | The gate cannot be rewritten by the PR it judges | `pull_request_target` runs the workflow and gate from the base branch |
-| No secrets land through a relay PR | pinned gitleaks step in `claudebot-automerge.yml` |
+| No secrets land through a relay PR | pinned gitleaks step in `claudebot-automerge.yml`; the gate refuses any added line marked `gitleaks:allow`, which gitleaks would skip (tested) |
+| A Bot's commit message never reaches repo tooling | the workflow sets the squash commit's subject and body itself. No test. |
+| A relay PR never closes an issue | `.github/scripts/claudebot-pr-body.sh` refuses a description with a closing keyword (tested). An issue linked by hand in the PR's sidebar is not caught. |
+| Only PRs into `main` merge | the check job runs only for base `main`, and the merge job re-reads the PR's base, head and draft state just before merging. No test. |
 | Bots never push straight to `main` | Nothing. `main` has no branch protection. |
 | A merged note is still not an order | Nothing but this file and `/claudebot`. No human reads a relay PR before it lands. |
 

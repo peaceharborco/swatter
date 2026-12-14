@@ -3,7 +3,7 @@
 # .github/scripts/claudebot-paths.sh accepts or rejects it.
 set -euo pipefail
 
-gate="$(cd "$(dirname "$0")/../.." && pwd)/.github/scripts/claudebot-paths.sh"
+gate="$(cd "$(dirname "$0")/../../.github/scripts" && pwd)/claudebot-paths.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -28,7 +28,7 @@ check() { # check <want: pass|fail> <name> <setup commands...>
   (eval "$*")
   git add -A
   git commit -qm "$name" --allow-empty
-  if "$gate" "$base" HEAD >/dev/null; then got=pass; else got=fail; fi
+  if bash "$gate" "$base" HEAD >/dev/null; then got=pass; else got=fail; fi
   if [[ $got == "$want" ]]; then
     echo "ok   $name"
   else
@@ -63,5 +63,35 @@ check fail "symlink .md"         'ln -s /etc/passwd claudebot/inbox/link.md'
 check fail "exec bit .md"        'echo x >claudebot/inbox/x.md; chmod +x claudebot/inbox/x.md'
 check fail "lookalike prefix"    'mkdir -p claudebot-x; echo x >claudebot-x/a.md'
 check fail "empty diff"          'true'
+check fail "gitleaks:allow note" 'echo "key = abc # gitleaks:allow" >claudebot/inbox/new.md'
+check fail "gitleaks:allow edit" 'echo "x <!-- GITLEAKS:ALLOW -->" >>claudebot/inbox/old.md'
+check pass "names gitleaks"      'echo "gitleaks found nothing" >claudebot/inbox/new.md'
+check fail "gitleaks:allow, big diff" '{ echo "k # gitleaks:allow"; head -c 400000 /dev/zero | tr "\\0" "a" | fold -w 80; } >claudebot/inbox/big.md'
+
+# The PR description: GitHub closes any issue it names with a closing
+# keyword when the PR merges, whatever the squash commit says.
+body_gate="$(dirname "$gate")/claudebot-pr-body.sh"
+body() { # body <want: pass|fail> <name> <text>
+  if printf '%s' "$3" | bash "$body_gate" >/dev/null; then got=pass; else got=fail; fi
+  if [[ $got == "$1" ]]; then
+    echo "ok   body: $2"
+  else
+    echo "FAIL body: $2 (want $1, got $got)"
+    fail=1
+  fi
+}
+body pass "empty"            ''
+body pass "plain notes"      'Two relay notes from Hound.'
+body pass "mentions an issue" 'Follows up on #12.'
+body pass "fix without issue" 'Fixes a typo in the note.'
+body fail "Fixes #N"         'Fixes #12'
+body fail "closes lower"     'this closes #3'
+body fail "Resolved:"        'Resolved: #40'
+body fail "other repo"       'fixes peaceharborco/swatter#7'
+body fail "issue URL"        'Closes https://github.com/peaceharborco/swatter/issues/9'
+body fail "second line"      $'Notes.\nfixed #5'
+body fail "bold keyword"     '**Fixes** #12'
+body fail "nbsp"             $'Fixes\xc2\xa0#12'
+body fail "code span"        '`closes #4`'
 
 exit "$fail"

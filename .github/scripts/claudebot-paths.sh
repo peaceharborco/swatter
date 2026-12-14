@@ -11,7 +11,7 @@
 #   claudebot/archive/  add
 # Everything else waits for Josh: PROTOCOL.md and README.md, edits or
 # deletes in archive/, any other path or file type, symlinks, exec bits,
-# submodules, and an empty diff.
+# submodules, an empty diff, and any added line marked gitleaks:allow.
 #
 # Tested by tests/claudebot/claudebot-paths-test.sh, which the workflow runs first.
 set -euo pipefail
@@ -43,6 +43,19 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
     bad=1
   fi
 done < <(git diff --raw -z --no-renames --no-abbrev "$base...$head")
+
+# gitleaks skips any line carrying a gitleaks:allow marker, so a relay note
+# could carry a secret past the scan below. No added line may have one.
+# Read the whole diff first: `git diff | grep -q` under pipefail fails OPEN
+# on a large diff, because grep exits on the first match and git dies of
+# SIGPIPE. A git failure refuses.
+if ! patch=$(git diff --no-renames "$base...$head"); then
+  echo "git diff failed"
+  bad=1
+elif grep -iq '^+.*gitleaks:allow' <<<"$patch"; then
+  echo "adds a gitleaks:allow marker"
+  bad=1
+fi
 
 if ((seen == 0)); then
   echo "empty diff"
